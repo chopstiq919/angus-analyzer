@@ -4,6 +4,7 @@ const Anthropic = require('@anthropic-ai/sdk');
 const rateLimit = require('express-rate-limit');
 const path = require('path');
 const puppeteer = require('puppeteer');
+const { checkGenetics } = require('./genetics');
 
 const app = express();
 app.set("trust proxy", 1); // Railway sits behind a proxy; lets express-rate-limit see real client IPs
@@ -633,6 +634,20 @@ Apply all parentage rules to set each bull's PARENTAGE line. Output ONLY the ===
               });
             }
 
+            // ── Genetic conditions: read from the page text in code, not by Claude ──
+            parsed.bulls.forEach((bull, i) => {
+              const regNum = String(bull.regNum || '').replace(/\D/g, '');
+              const source = okBulls.find(r => r.regNum === regNum) || okBulls[i];
+              if (!source) return;
+              const { disqualified, flags } = checkGenetics(cowResult.data, source.data);
+              bull.geneticFlags = flags;
+              if (disqualified.length > 0) {
+                const reasons = bull.parentageResult === 'PASS' ? [] : [bull.parentageReason];
+                bull.parentageResult = 'FAIL';
+                bull.parentageReason = [...reasons, ...disqualified].filter(Boolean).join(' ');
+              }
+            });
+
             // Set recommendation expectedCalfC from first eligible bull
             const firstEligible = parsed.bulls.find(b => b.parentageResult === 'PASS');
             if (firstEligible) {
@@ -719,7 +734,7 @@ Apply all parentage rules to set each bull's PARENTAGE line. Output ONLY the ===
                 }
               });
 
-              bull.flags = flags;
+              bull.flags = [...(bull.geneticFlags || []), ...flags];
             });
 
             parsed.skipped = skipped;
