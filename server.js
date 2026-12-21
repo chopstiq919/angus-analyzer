@@ -4,6 +4,8 @@ const Anthropic = require('@anthropic-ai/sdk');
 const rateLimit = require('express-rate-limit');
 const path = require('path');
 const puppeteer = require('puppeteer');
+const { checkGenetics } = require('./genetics');
+const { checkPedigree } = require('./pedigree');
 
 const app = express();
 app.set("trust proxy", 1); // Railway sits behind a proxy; lets express-rate-limit see real client IPs
@@ -188,10 +190,16 @@ function describeFetchError(regNum, err) {
 const SYSTEM_PROMPT = `You are an expert Black Angus seedstock breeding advisor.
 
 PARENTAGE RULES:
-1. DISQUALIFIER: Bull and cow share the same sire or dam.
-2. DISQUALIFIER: Bull's direct parent appears as a grandparent of the cow, or vice versa.
-3. ALLOWABLE: One shared grandparent maximum, appearing only as a great-grandparent on both sides of the calf.
-4. DISQUALIFIER: Two or more separately-shared ancestors.
+Compare ONLY the parents and grandparents of the bull and the cow. Ignore great-grandparents
+completely, on either side, no matter how many are shared: they fall off the calf's pedigree page.
+Before deciding, confirm the generation of each shared animal on BOTH sides.
+1. DISQUALIFIER: The bull is the cow's sire or grandsire, or the cow is the bull's dam or granddam.
+2. DISQUALIFIER: Bull and cow share the same sire or dam.
+3. DISQUALIFIER: A parent of one is a grandparent of the other.
+4. DISQUALIFIER: Bull and cow share two or more grandparents.
+5. ALLOWABLE: Bull and cow share exactly one grandparent.
+6. ALLOWABLE: An animal that is ONLY a great-grandparent of one, wherever it appears on the other side.
+If any DISQUALIFIER applies, the result is FAIL. Otherwise it is a PASS.
 
 EPD PERCENTILES: Lower = better. 1% = top of breed.
 $C MARKET: $450+ = premium; $500+ = top dollar.
@@ -272,7 +280,7 @@ COW_AXJ_PCT: [percentile]
 BULL1_NAME: [name]
 BULL1_REG: [reg number]
 BULL1_PARENTAGE: [PASS or FAIL]
-BULL1_PARENTAGE_REASON: [if FAIL: one short plain sentence naming the shared ancestor only, e.g. "Shares GAR Hometown with cow — same ancestor appears at two different generational levels." No rule numbers. No lengthy explanation. Blank if PASS.]
+BULL1_PARENTAGE_REASON: [if FAIL: one short plain sentence naming the shared ancestor only, e.g. "GAR Hometown is the bull's sire and the cow's maternal grandsire." No rule numbers. No lengthy explanation. Blank if PASS.]
 BULL1_C: [value]
 BULL1_C_PCT: [percentile]
 BULL1_B: [value]
@@ -625,6 +633,34 @@ Apply all parentage rules to set each bull's PARENTAGE line. Output ONLY the ===
               });
             }
 
+            // ── Pedigree and genetic conditions: read from the page text in code. ──
+            // Claude's own parentage answer is only the backup for a pedigree we can't read.
+            parsed.bulls.forEach((bull, i) => {
+              const regNum = String(bull.regNum || '').replace(/\D/g, '');
+              const source = okBulls.find(r => r.regNum === regNum) || okBulls[i];
+              if (!source) return;
+
+              const pedigree = checkPedigree(source, cowResult);
+              if (pedigree) {
+                bull.parentageResult = pedigree.pass ? 'PASS' : 'FAIL';
+                bull.inbreeding = pedigree.percent;
+                bull.sharedAncestors = pedigree.shared;
+                bull.parentageReason = pedigree.pass ? ''
+                  : `${pedigree.shared.join('. ')}. Expected inbreeding: ${pedigree.percent}%.`;
+              } else {
+                console.log(`Pedigree not readable for bull ${source.regNum} x cow ${cowResult.regNum}, using Claude's answer`);
+              }
+
+              const { disqualified, flags } = checkGenetics(cowResult.data, source.data);
+              bull.geneticFlags = pedigree ? flags
+                : ['⚠️ Inbreeding could not be added up for this mating. Check both pedigrees yourself', ...flags];
+              if (disqualified.length > 0) {
+                const reasons = bull.parentageResult === 'PASS' ? [] : [bull.parentageReason];
+                bull.parentageResult = 'FAIL';
+                bull.parentageReason = [...reasons, ...disqualified].filter(Boolean).join(' ');
+              }
+            });
+
             // Set recommendation expectedCalfC from first eligible bull
             const firstEligible = parsed.bulls.find(b => b.parentageResult === 'PASS');
             if (firstEligible) {
@@ -711,7 +747,7 @@ Apply all parentage rules to set each bull's PARENTAGE line. Output ONLY the ===
                 }
               });
 
-              bull.flags = flags;
+              bull.flags = [...(bull.geneticFlags || []), ...flags];
             });
 
             parsed.skipped = skipped;
