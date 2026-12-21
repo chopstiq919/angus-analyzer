@@ -955,6 +955,9 @@ function renderWithData(jsonData) {
         <div class="badge-name">${bull.name || 'Unknown'}</div>
         <div class="badge-status" style="font-size:15px;margin:4px 0;">${pass ? '✅ Pass' : '❌ Disqualified'}</div>
         ${!pass && bull.parentageReason ? `<div class="badge-reason">${bull.parentageReason}</div>` : ''}
+        ${pass && bull.inbreeding != null ? `<div class="badge-reason">
+          ${bull.sharedAncestors.length ? `${bull.sharedAncestors.join('. ')}. ` : 'No shared ancestors in 3 generations. '}
+          Expected inbreeding: ${bull.inbreeding}%.</div>` : ''}
       </div>`;
   });
   html += `</div>`;
