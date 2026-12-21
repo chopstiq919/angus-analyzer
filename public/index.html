@@ -602,6 +602,25 @@
     <div class="step" id="step3"><div class="step-num">3</div><span>Analyze</span></div>
   </div>
 
+  <!-- ACCESS CODE (only shown when the server requires one) -->
+  <div id="sectionAccess" style="display:none;">
+    <div class="section-label">Access Code</div>
+    <div class="card">
+      <div class="input-row">
+        <div class="input-group">
+          <div class="input-label">Your Access Code</div>
+          <input type="text" id="accessInput" autocomplete="off" autocapitalize="characters" spellcheck="false"
+            onkeydown="if(event.key==='Enter'){event.preventDefault();submitAccessCode();}" />
+          <div class="helper">You only need to enter this once on this device</div>
+        </div>
+        <div style="padding-top:22px;">
+          <button class="btn btn-primary" onclick="submitAccessCode()">Continue →</button>
+        </div>
+      </div>
+      <div class="error-box" id="accessError" style="display:none;"></div>
+    </div>
+  </div>
+
   <!-- STEP 1: COW -->
   <div id="sectionCow">
     <div class="section-label">Step 1 — The Female</div>
@@ -683,6 +702,66 @@ function toggleValue(key, el) {
     selectedValues.add(key);
     el.classList.add('checked');
   }
+}
+
+// ── ACCESS CODE ──
+// Saved in localStorage so it survives closing the browser. The variable is the
+// fallback for browsers that block storage.
+let accessCode = '';
+try { accessCode = localStorage.getItem('accessCode') || ''; } catch(e) {}
+
+function saveAccessCode(code) {
+  accessCode = code;
+  try {
+    if (code) localStorage.setItem('accessCode', code);
+    else localStorage.removeItem('accessCode');
+  } catch(e) {}
+}
+
+function showAccessGate(message) {
+  document.getElementById('sectionAccess').style.display = 'block';
+  ['sectionCow', 'sectionBulls', 'resultsSection'].forEach(id =>
+    document.getElementById(id).style.display = 'none');
+  const errorEl = document.getElementById('accessError');
+  errorEl.textContent = message || '';
+  errorEl.style.display = message ? 'block' : 'none';
+}
+
+function hideAccessGate() {
+  document.getElementById('sectionAccess').style.display = 'none';
+  document.getElementById('sectionCow').style.display = 'block';
+  // Bring back a cow entered before the code was rejected
+  if (cowData) document.getElementById('sectionBulls').style.display = 'block';
+}
+
+async function submitAccessCode() {
+  const code = document.getElementById('accessInput').value.trim();
+  if (!code) return;
+  try {
+    const response = await fetch('/api/access', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code })
+    });
+    if (!response.ok) {
+      const err = await response.json();
+      return showAccessGate(err.error);
+    }
+    saveAccessCode(code);
+    hideAccessGate();
+  } catch(e) {
+    showAccessGate("Couldn't reach the server. Check your connection and try again.");
+  }
+}
+
+// On load: ask for a code only if the server wants one and none is saved.
+// A saved code that has been turned off is caught when they run an analysis.
+async function checkAccess() {
+  if (accessCode) return;
+  try {
+    const { required } = await (await fetch('/api/access')).json();
+    if (required) showAccessGate();
+  } catch(e) { /* the server still checks every analysis */ }
 }
 
 function setCow() {
@@ -769,6 +848,7 @@ async function runAnalysis() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        accessCode,
         cow: cowData.input,
         cowNotes: cowData.notes,
         bulls: filledBulls.map(b => b.value),
@@ -779,6 +859,14 @@ async function runAnalysis() {
 
     if (!response.ok) {
       const err = await response.json();
+      if (response.status === 401) {
+        saveAccessCode('');
+        showAccessGate(err.error);
+        document.getElementById('step2').className = 'step active';
+        document.getElementById('step3').className = 'step';
+        document.getElementById('analyzeBtn').disabled = false;
+        return;
+      }
       throw new Error(err.error || `Server error ${response.status}`);
     }
 
@@ -1139,6 +1227,8 @@ try {
     }
   }
 } catch(e) {}
+
+checkAccess();
 </script>
 </body>
 </html>
