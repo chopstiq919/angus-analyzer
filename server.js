@@ -196,8 +196,8 @@ Before deciding, confirm the generation of each shared animal on BOTH sides.
 3. DISQUALIFIER: A parent of one is a grandparent of the other.
 4. DISQUALIFIER: Bull and cow share two or more grandparents.
 5. ALLOWABLE: Bull and cow share exactly one grandparent.
-6. ALLOWABLE: An animal that is a great-grandparent of one, wherever it appears on the other side.
-Anything not listed as a DISQUALIFIER is a PASS.
+6. ALLOWABLE: An animal that is ONLY a great-grandparent of one, wherever it appears on the other side.
+If any DISQUALIFIER applies, the result is FAIL. Otherwise it is a PASS.
 
 EPD PERCENTILES: Lower = better. 1% = top of breed.
 $C MARKET: $450+ = premium; $500+ = top dollar.
