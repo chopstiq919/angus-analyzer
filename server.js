@@ -188,10 +188,15 @@ function describeFetchError(regNum, err) {
 const SYSTEM_PROMPT = `You are an expert Black Angus seedstock breeding advisor.
 
 PARENTAGE RULES:
-1. DISQUALIFIER: Bull and cow share the same sire or dam.
-2. DISQUALIFIER: Bull's direct parent appears as a grandparent of the cow, or vice versa.
-3. ALLOWABLE: One shared grandparent maximum, appearing only as a great-grandparent on both sides of the calf.
-4. DISQUALIFIER: Two or more separately-shared ancestors.
+Compare ONLY the parents and grandparents of the bull and the cow. Ignore great-grandparents
+completely, on either side, no matter how many are shared: they fall off the calf's pedigree page.
+Before deciding, confirm the generation of each shared animal on BOTH sides.
+1. DISQUALIFIER: The bull is the cow's sire or grandsire, or the cow is the bull's dam or granddam.
+2. DISQUALIFIER: Bull and cow share the same sire or dam.
+3. DISQUALIFIER: A parent of one is a grandparent of the other.
+4. DISQUALIFIER: Bull and cow share two or more grandparents.
+5. ALLOWABLE: Bull and cow share exactly one grandparent.
+Anything not listed as a DISQUALIFIER is a PASS.
 
 EPD PERCENTILES: Lower = better. 1% = top of breed.
 $C MARKET: $450+ = premium; $500+ = top dollar.
@@ -272,7 +277,7 @@ COW_AXJ_PCT: [percentile]
 BULL1_NAME: [name]
 BULL1_REG: [reg number]
 BULL1_PARENTAGE: [PASS or FAIL]
-BULL1_PARENTAGE_REASON: [if FAIL: one short plain sentence naming the shared ancestor only, e.g. "Shares GAR Hometown with cow — same ancestor appears at two different generational levels." No rule numbers. No lengthy explanation. Blank if PASS.]
+BULL1_PARENTAGE_REASON: [if FAIL: one short plain sentence naming the shared ancestor only, e.g. "GAR Hometown is the bull's sire and the cow's maternal grandsire." No rule numbers. No lengthy explanation. Blank if PASS.]
 BULL1_C: [value]
 BULL1_C_PCT: [percentile]
 BULL1_B: [value]
