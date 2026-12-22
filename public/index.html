@@ -291,6 +291,8 @@
   .badge-status { font-size: 13px; font-weight: 700; margin-bottom: 4px; }
   .pass .badge-status { color: var(--green); }
   .fail .badge-status { color: var(--red); }
+  .calf-line { font-size: 11px; color: var(--text2); margin-top: 3px; line-height: 1.3; }
+  .calf-line.flagged { color: #9a6e28; font-weight: 600; }
   .badge-reason { font-size: 11px; color: var(--text2); line-height: 1.5; }
   .badge-flags { margin-top: 8px; }
 
@@ -879,7 +881,10 @@ function renderResults(rawText) {
 function renderWithData(jsonData) {
   let html = '';
   const bulls = jsonData.bulls || [];
-  const eligible = bulls.filter(b => b.parentageResult === 'PASS');
+  // Disqualified bulls still get their calf numbers, so the producer can make the call.
+  // They're listed last and marked in red.
+  const isEligible = b => b.parentageResult === 'PASS';
+  const shown = [...bulls.filter(isEligible), ...bulls.filter(b => !isEligible(b))];
 
   // ── Bulls that couldn't be looked up (not analyzed) ──
   const skipped = jsonData.skipped || [];
@@ -890,9 +895,10 @@ function renderWithData(jsonData) {
       </div>`;
   }
 
-  // ── SECTION 1: Expected Calf $Values per eligible bull ──
-  if (eligible.length > 0) {
-    eligible.forEach(bull => {
+  // ── SECTION 1: Expected Calf $Values per bull ──
+  if (shown.length > 0) {
+    shown.forEach(bull => {
+      const pass = isEligible(bull);
       const mid = bull.expectedMidpointC;
       const cls = mid >= 470 ? 'dc-great' : mid >= 450 ? 'dc-good' : 'dc-ok';
       const flags = bull.flags || [];
@@ -922,8 +928,9 @@ function renderWithData(jsonData) {
         .filter(Boolean);
 
       html += `
-        <div class="recommendation-box" style="margin-bottom:16px;">
+        <div class="recommendation-box" style="margin-bottom:16px;${pass ? '' : 'background:var(--red-bg);border-color:var(--red);'}">
           <div class="rec-label">Expected Calf Values — ${bull.name}</div>
+          ${pass ? '' : `<div style="font-size:13px;font-weight:600;color:var(--red);margin-bottom:10px;">❌ Disqualified${bull.inbreeding != null ? ` · ${bull.inbreeding}% inbreeding` : ''}. The reason is below.</div>`}
           <div style="display:flex;flex-wrap:wrap;gap:16px;margin-bottom:${flags.length ? '12px' : '0'};">
             ${valueRows.map(r => `
               <div>
@@ -934,15 +941,9 @@ function renderWithData(jsonData) {
           </div>
           ${flags.length > 0
             ? `<div style="display:flex;flex-direction:column;gap:6px;">${flags.map(f => `<div class="flag-item">${f}</div>`).join('')}</div>`
-            : `<div style="font-size:12px;color:var(--green);font-family:'IBM Plex Mono',monospace;">✓ No concerns flagged</div>`}
+            : pass ? `<div style="font-size:12px;color:var(--green);font-family:'IBM Plex Mono',monospace;">✓ No concerns flagged</div>` : ''}
         </div>`;
     });
-  } else {
-    html += `
-      <div class="recommendation-box" style="background:var(--red-bg);border-color:var(--red);">
-        <div class="rec-label" style="color:var(--red);">No Eligible Bulls</div>
-        <div style="font-size:13px;color:var(--text2);margin-top:4px;">All candidate bulls were disqualified. The reasons are below.</div>
-      </div>`;
   }
 
   // ── SECTION 2: Parentage Compatibility ──
@@ -963,7 +964,7 @@ function renderWithData(jsonData) {
   html += `</div>`;
 
   // ── SECTION 3: Expected Calf EPD Table ──
-  if (eligible.length > 0) {
+  if (shown.length > 0) {
     const traitGroups = [
       { group: '$Values', items: [
         { key: '$C', label: '$C', pctKey: '$C_pct' },
@@ -1013,14 +1014,15 @@ function renderWithData(jsonData) {
         { key: 'AxJ', label: '$AxJ', pctKey: 'AxJ_pct' },
       ]},
     ];
-    const showCalfCol = eligible.length === 1;
-    const colCount = 2 + eligible.length + (showCalfCol ? 1 : 0);
+    // One bull: the calf gets its own column. More than one: it goes under each bull's number.
+    const showCalfCol = shown.length === 1;
+    const colCount = 2 + shown.length + (showCalfCol ? 1 : 0);
 
     html += `<div class="section-label" style="margin-top:8px;">Expected Calf EPDs</div>`;
     html += `<table class="comparison-table"><thead><tr>
       <th>Trait</th>
       <th class="bull-col" style="word-break:break-word;max-width:120px;">${jsonData.cow?.name || 'Cow'}</th>
-      ${eligible.map(b => `<th class="bull-col">${b.name || 'Bull'}</th>`).join('')}
+      ${shown.map(b => `<th class="bull-col">${b.name || 'Bull'}${isEligible(b) ? '' : ' ❌'}</th>`).join('')}
       ${showCalfCol ? `<th class="bull-col" style="color:var(--accent2);">Expected Calf</th>` : ''}
     </tr></thead><tbody>`;
 
@@ -1037,19 +1039,20 @@ function renderWithData(jsonData) {
           ${cp != null ? `<div class="epd-pct ${pctClass(cp)}">${cp}%</div>` : ''}
         </td>`;
 
-        eligible.forEach(bull => {
+        shown.forEach(bull => {
           const be = bull.epds || {};
           const bv = be[trait.key];
           const bp = trait.pctKey ? be[trait.pctKey] : (trait.key.endsWith('_pct') ? bv : null);
+          const cavg = cv != null && bv != null ? Math.round(((Number(cv) + Number(bv)) / 2) * 100) / 100 : null;
+          const capct = cp != null && bp != null ? Math.round((cp + bp) / 2) : null;
+          const flagged = capct != null && capct >= 90;
           html += `<td class="epd-cell">
             <div class="epd-value">${bv !== undefined && bv !== null ? bv : '—'}</div>
             ${bp != null ? `<div class="epd-pct ${pctClass(bp)}">${bp}%</div>` : ''}
+            ${!showCalfCol && cavg !== null ? `<div class="calf-line${flagged ? ' flagged' : ''}">Calf ${cavg}${capct != null ? `<br>${capct}%` : ''}</div>` : ''}
           </td>`;
 
           if (showCalfCol) {
-            const cavg = cv != null && bv != null ? Math.round(((Number(cv) + Number(bv)) / 2) * 100) / 100 : null;
-            const capct = cp != null && bp != null ? Math.round((cp + bp) / 2) : null;
-            const flagged = capct != null && capct >= 90;
             html += `<td class="epd-cell" style="${flagged ? 'background:rgba(255,180,0,0.08);' : ''}">
               <div class="epd-value" style="${flagged ? 'color:#9a6e28;font-weight:600;' : ''}">${cavg !== null ? cavg : '—'}</div>
               ${capct != null ? `<div class="epd-pct ${pctClass(capct)}">${capct}%${flagged ? ' ⚠️' : ''}</div>` : ''}
