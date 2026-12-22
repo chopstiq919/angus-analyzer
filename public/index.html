@@ -1029,12 +1029,12 @@ function renderWithData(jsonData) {
     html += `
       <div class="recommendation-box" style="background:var(--red-bg);border-color:var(--red);">
         <div class="rec-label" style="color:var(--red);">No Eligible Bulls</div>
-        <div style="font-size:13px;color:var(--text2);margin-top:4px;">All candidate bulls were disqualified on parentage grounds.</div>
+        <div style="font-size:13px;color:var(--text2);margin-top:4px;">All candidate bulls were disqualified. The reasons are below.</div>
       </div>`;
   }
 
   // ── SECTION 2: Parentage Compatibility ──
-  html += `<div class="section-label" style="margin-top:8px;">Parentage Compatibility</div>`;
+  html += `<div class="section-label" style="margin-top:8px;">Mating Compatibility</div>`;
   html += `<div class="parentage-grid">`;
   bulls.forEach(bull => {
     const pass = bull.parentageResult === 'PASS';
@@ -1043,6 +1043,9 @@ function renderWithData(jsonData) {
         <div class="badge-name">${bull.name || 'Unknown'}</div>
         <div class="badge-status" style="font-size:15px;margin:4px 0;">${pass ? '✅ Pass' : '❌ Disqualified'}</div>
         ${!pass && bull.parentageReason ? `<div class="badge-reason">${bull.parentageReason}</div>` : ''}
+        ${pass && bull.inbreeding != null ? `<div class="badge-reason">
+          ${bull.sharedAncestors.length ? `${bull.sharedAncestors.join('. ')}. ` : 'No shared ancestors in 3 generations. '}
+          Expected inbreeding: ${bull.inbreeding}%.</div>` : ''}
       </div>`;
   });
   html += `</div>`;

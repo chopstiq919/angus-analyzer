@@ -4,6 +4,9 @@ const Anthropic = require('@anthropic-ai/sdk');
 const rateLimit = require('express-rate-limit');
 const path = require('path');
 const puppeteer = require('puppeteer');
+const { checkGenetics } = require('./genetics');
+const { checkPedigree } = require('./pedigree');
+const { correctMaternal } = require('./maternal');
 
 const app = express();
 app.set("trust proxy", 1); // Railway sits behind a proxy; lets express-rate-limit see real client IPs
@@ -705,6 +708,42 @@ Apply all parentage rules to set each bull's PARENTAGE line. Output ONLY the ===
               });
             }
 
+            if (!correctMaternal(parsed.cow.epds, cowResult.data)) {
+              console.log(`Maternal EPDs not readable for cow ${cowResult.regNum}`);
+            }
+
+            // ── Pedigree and genetic conditions: read from the page text in code. ──
+            // Claude's own parentage answer is only the backup for a pedigree we can't read.
+            parsed.bulls.forEach((bull, i) => {
+              const regNum = String(bull.regNum || '').replace(/\D/g, '');
+              const source = okBulls.find(r => r.regNum === regNum) || okBulls[i];
+              if (!source) return;
+
+              if (!correctMaternal(bull.epds, source.data)) {
+                console.log(`Maternal EPDs not readable for bull ${source.regNum}`);
+              }
+
+              const pedigree = checkPedigree(source, cowResult);
+              if (pedigree) {
+                bull.parentageResult = pedigree.pass ? 'PASS' : 'FAIL';
+                bull.inbreeding = pedigree.percent;
+                bull.sharedAncestors = pedigree.shared;
+                bull.parentageReason = pedigree.pass ? ''
+                  : `${pedigree.shared.join('. ')}. Expected inbreeding: ${pedigree.percent}%.`;
+              } else {
+                console.log(`Pedigree not readable for bull ${source.regNum} x cow ${cowResult.regNum}, using Claude's answer`);
+              }
+
+              const { disqualified, flags } = checkGenetics(cowResult.data, source.data);
+              bull.geneticFlags = pedigree ? flags
+                : ['⚠️ Inbreeding could not be added up for this mating. Check both pedigrees yourself', ...flags];
+              if (disqualified.length > 0) {
+                const reasons = bull.parentageResult === 'PASS' ? [] : [bull.parentageReason];
+                bull.parentageResult = 'FAIL';
+                bull.parentageReason = [...reasons, ...disqualified].filter(Boolean).join(' ');
+              }
+            });
+
             // Set recommendation expectedCalfC from first eligible bull
             const firstEligible = parsed.bulls.find(b => b.parentageResult === 'PASS');
             if (firstEligible) {
@@ -791,7 +830,7 @@ Apply all parentage rules to set each bull's PARENTAGE line. Output ONLY the ===
                 }
               });
 
-              bull.flags = flags;
+              bull.flags = [...(bull.geneticFlags || []), ...flags];
             });
 
             parsed.skipped = skipped;
