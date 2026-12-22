@@ -29,9 +29,62 @@ const analysisLimiter = rateLimit({
 // ─────────────────────────────────────────────
 // ANTHROPIC CLIENT
 // ─────────────────────────────────────────────
-const anthropic = new Anthropic({
-  apiKey: process.env.ANTHROPIC_API_KEY
+// Each analysis builds its own client (see /api/analyze) so it can run on the
+// customer's own API key.
+
+// ─────────────────────────────────────────────
+// ACCESS CODES
+// ─────────────────────────────────────────────
+// One Railway variable per customer:
+//   CUSTOMER_MICHAEL = his-access-code,sk-ant-his-api-key
+// The name after CUSTOMER_ is what shows up in the logs. The API key is optional;
+// without one, that customer runs on ANTHROPIC_API_KEY.
+//
+// With no CUSTOMER_ variables at all, the app is open to anyone, same as before.
+// So to cut off your only customer, change their code instead of deleting it.
+const normalizeCode = (code) => String(code || '').trim().toUpperCase();
+
+const customers = new Map(); // access code → { name, apiKey }
+let accessRequired = false;
+
+for (const [variable, value] of Object.entries(process.env)) {
+  if (!variable.startsWith('CUSTOMER_')) continue;
+  accessRequired = true; // even if this one is malformed: a typo must not open the app
+  const name = variable.slice('CUSTOMER_'.length);
+  const [rawCode, apiKey] = value.split(',').map(part => part.trim());
+  const code = normalizeCode(rawCode);
+  if (!code || code.startsWith('SK-ANT-')) {
+    console.error(`${variable} ignored: expected "access-code,sk-ant-key"`);
+  } else if (customers.has(code)) {
+    console.error(`${variable} ignored: same access code as ${customers.get(code).name}`);
+  } else {
+    customers.set(code, { name, apiKey: apiKey || process.env.ANTHROPIC_API_KEY });
+  }
+}
+
+// Returns the customer for a code, or null if the code isn't valid
+function findCustomer(code) {
+  if (!accessRequired) return { name: 'OPEN', apiKey: process.env.ANTHROPIC_API_KEY };
+  return customers.get(normalizeCode(code)) || null;
+}
+
+// Slows down anyone trying to guess codes
+const codeLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 30,
+  skipSuccessfulRequests: true,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many tries. Please wait an hour and try again.' }
 });
+
+// Turn an Anthropic API error into something a customer should see.
+// The real error goes to the Railway logs.
+function describeApiError(err, customerName) {
+  console.error(`Anthropic error for ${customerName}:`, err.message);
+  if (err.status === 429) return 'Rate limit reached. Please wait 60 seconds and try again.';
+  return 'Analysis is temporarily unavailable. Please contact Zac.';
+}
 
 // ─────────────────────────────────────────────
 // PUPPETEER — fetch EPD data from angus.org
@@ -402,14 +455,33 @@ app.get('/api/test-fetch/:regNum', async (req, res) => {
   });
 });
 
-app.post('/api/analyze', analysisLimiter, async (req, res) => {
+// Does this app need a code?
+app.get('/api/access', (req, res) => {
+  res.json({ required: accessRequired });
+});
+
+// Is this code good? Lets the page check before showing the form
+app.post('/api/access', codeLimiter, (req, res) => {
+  if (!findCustomer(req.body.code)) {
+    return res.status(401).json({ error: "That access code isn't valid. Check it or contact Zac." });
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/analyze', codeLimiter, analysisLimiter, async (req, res) => {
+  // Check the code first, before any lookup or API call costs anything
+  const customer = findCustomer(req.body.accessCode);
+  if (!customer) {
+    return res.status(401).json({ error: "That access code isn't valid. Check it or contact Zac." });
+  }
+
   const { cow, cowNotes, bulls, outputMode, priorityValues } = req.body;
 
   if (!cow || !bulls || !Array.isArray(bulls) || bulls.length === 0) {
     return res.status(400).json({ error: 'Missing required fields.' });
   }
 
-  if (!process.env.ANTHROPIC_API_KEY) {
+  if (!customer.apiKey) {
     return res.status(500).json({ error: 'API key not configured on server.' });
   }
 
@@ -491,6 +563,8 @@ Apply all parentage rules to set each bull's PARENTAGE line. Output ONLY the ===
     // tokens actually generated, so generous headroom costs nothing extra.
     const maxTokens = Math.min(3000 + (okBulls.length * 1500), 8000);
 
+    const anthropic = new Anthropic({ apiKey: customer.apiKey });
+
     const runStream = async (attempt = 1) => {
       try {
         const stream = anthropic.messages.stream({
@@ -510,7 +584,7 @@ Apply all parentage rules to set each bull's PARENTAGE line. Output ONLY the ===
         stream.on('message', (message) => {
           const stopReason = message?.stop_reason;
           const outTokens = message?.usage?.output_tokens;
-          console.log(`Claude finished — stop_reason: ${stopReason}, output_tokens: ${outTokens}/${maxTokens}`);
+          console.log(`Claude finished for ${customer.name} — stop_reason: ${stopReason}, output_tokens: ${outTokens}/${maxTokens}`);
           console.log('Claude response preview:', fullText.slice(0, 200));
 
           // Extract the data block between ===DATA=== and ===END===
@@ -785,9 +859,7 @@ Apply all parentage rules to set each bull's PARENTAGE line. Output ONLY the ===
             return runStream(attempt + 1);
           }
           sendEvent('error', {
-            message: err.status === 429
-              ? 'Rate limit reached. Please wait 60 seconds and try again.'
-              : err.message
+            message: describeApiError(err, customer.name)
           });
           res.end();
         });
@@ -816,5 +888,8 @@ app.get('*', (req, res) => {
 // ─────────────────────────────────────────────
 app.listen(PORT, () => {
   console.log(`Angus Breeding Analyzer running on port ${PORT}`);
+  console.log(accessRequired
+    ? `Access codes ON: ${[...customers.values()].map(c => c.name).join(', ') || 'no valid customers'}`
+    : 'Access codes OFF: anyone with the URL can run analyses');
   console.log(`API key: ${process.env.ANTHROPIC_API_KEY ? 'configured' : 'MISSING'}`);
 });
