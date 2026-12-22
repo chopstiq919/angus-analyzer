@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseMaternal, correctMaternal } = require('../maternal');
+const { parseMaternal, parseMaternalRow2, correctMaternal } = require('../maternal');
 
 const HEAD = 'Maternal\nHP\nAcc\nDaus\nCEM\nAcc\nDaus\nMilk\nAcc\nMkH\nMkD\nTeat\nAcc\nProg\nUDDR\nAcc\nProg\n';
 const TAIL = '\nFL\nAcc\nDaus\nMW\nAcc\nProg\nMH\nAcc\nProg\n$EN\n+1.07\n.38\n50%\n';
@@ -25,4 +25,26 @@ test('a missing EPD blanks the mixed-up traits instead of guessing', () => {
   assert.strictEqual(correctMaternal(epds, ST_INDY.replace('+.59\n.26\n45%\n', '')), false);
   assert.deepStrictEqual([epds.HP, epds.MKH, epds.Teat, epds.Teat_pct, epds.UDDR, epds.UDDR_pct], [15.3, null, null, null, null, null]);
   assert.strictEqual(parseMaternal(''), null);
+});
+
+// ── Second row: FL, MW, MH, $EN. Copied from angus.org, 12/22/2026 ──
+const HEAD2 = 'FL\nAcc\nDaus\nMW\nAcc\nProg\nMH\nAcc\nProg\n$EN\n';
+const END2 = '\nClick to show/hide Management EPD Section\n';
+const COW_B272 = HEAD2 + '+1.18\n.43\n5%\n+61\n.38\n50%\n+.5\n.41\n40%\n-20\n65%' + END2;
+const DRAFT_PICK = HEAD2 + '+.97\n.44\n90%\n+72\n.45\n45%\n+.8\n.45\n20%\n-23\n65%' + END2;
+const ENHANCE = HEAD2 + '+1.01\n.89\n75%\n4290\n+66\n.89\n50%\n653\n+.6\n.90\n30%\n345\n-20\n60%' + END2;
+
+test('second row: cow, young bull, and proven bull with counts', () => {
+  assert.deepStrictEqual(parseMaternalRow2(COW_B272), { FL: 1.18, FL_pct: 5, MW: 61, MW_pct: 50, MH: 0.5, MH_pct: 40, EN: -20, EN_pct: 65 });
+  assert.deepStrictEqual(parseMaternalRow2(DRAFT_PICK), { FL: 0.97, FL_pct: 90, MW: 72, MW_pct: 45, MH: 0.8, MH_pct: 20, EN: -23, EN_pct: 65 });
+  assert.deepStrictEqual(parseMaternalRow2(ENHANCE), { FL: 1.01, FL_pct: 75, MW: 66, MW_pct: 50, MH: 0.6, MH_pct: 30, EN: -20, EN_pct: 60 });
+});
+test('second row: slid numbers are replaced, and a missing EPD blanks the row', () => {
+  const slid = () => ({ FL: 61, FL_pct: 50, MW: 0.5, MW_pct: 40, MH: -20, MH_pct: 65, EN: -20, EN_pct: 65 });
+  const fixed = slid();
+  correctMaternal(fixed, COW_B272);
+  assert.deepStrictEqual([fixed.FL, fixed.MW, fixed.MH, fixed.EN], [1.18, 61, 0.5, -20]);
+  const blanked = slid();
+  assert.strictEqual(correctMaternal(blanked, COW_B272.replace('+1.18\n.43\n5%\n', '')), false);
+  assert.deepStrictEqual([blanked.FL, blanked.MW, blanked.MH, blanked.EN, blanked.MH_pct], [null, null, null, null, null]);
 });
