@@ -706,6 +706,53 @@ function toggleValue(key, el) {
   }
 }
 
+// ── AUTO-UPDATE ──
+// The server stamps this when it sends the page. If the server's version has moved
+// on, this copy is old: save what's typed in, reload, and put it back.
+const PAGE_VERSION = '__PAGE_VERSION__';
+
+// Returns true if the page is reloading. If the check fails, carry on as normal.
+async function reloadIfOutdated(runAfter) {
+  try {
+    const response = await fetch('/api/version', { cache: 'no-store', signal: AbortSignal.timeout(3000) });
+    const { version } = await response.json();
+    if (!version || version === PAGE_VERSION) return false;
+    // Only try once per version, so a stuck copy can't reload forever
+    if (sessionStorage.getItem('reloadedFor') === version) return false;
+    if (document.getElementById('analyzeBtn').disabled && !runAfter) return false;
+    sessionStorage.setItem('reloadedFor', version);
+    sessionStorage.setItem('pendingInputs', JSON.stringify({
+      cow: document.getElementById('cowInput').value,
+      cowSet: cowData ? cowData.input : '',
+      bulls: bulls.map(b => b.value),
+      runAfter: !!runAfter
+    }));
+    location.reload();
+    return true;
+  } catch(e) { return false; }
+}
+
+function restorePendingInputs() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem('pendingInputs'));
+    sessionStorage.removeItem('pendingInputs');
+    if (!saved) return;
+    document.getElementById('cowInput').value = saved.cow;
+    bulls = saved.bulls.map((value, i) => ({ id: i + 1, value }));
+    bullIdCounter = bulls.length + 1;
+    renderBullList();
+    if (!saved.cowSet) return;
+    cowData = { input: saved.cowSet, notes: '' };
+    document.getElementById('sectionBulls').style.display = 'block';
+    if (saved.runAfter) runAnalysis();
+  } catch(e) {}
+}
+
+// Coming back to a tab that's been sitting open
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') reloadIfOutdated(false);
+});
+
 // ── ACCESS CODE ──
 // Saved in localStorage so it survives closing the browser. The variable is the
 // fallback for browsers that block storage.
@@ -827,6 +874,11 @@ function setMode(mode, btn) {
 async function runAnalysis() {
   const filledBulls = bulls.filter(b => b.value.trim());
   if (!cowData || filledBulls.length === 0) return;
+  if (document.getElementById('analyzeBtn').disabled) return; // already running
+
+  // Never run on an old copy of the page
+  document.getElementById('analyzeBtn').disabled = true;
+  if (await reloadIfOutdated(true)) return;
 
   document.getElementById('step2').className = 'step done';
   document.getElementById('step3').className = 'step active';
@@ -1234,6 +1286,7 @@ try {
   }
 } catch(e) {}
 
+restorePendingInputs();
 checkAccess();
 </script>
 </body>

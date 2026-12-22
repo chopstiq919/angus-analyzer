@@ -3,6 +3,8 @@ const express = require('express');
 const Anthropic = require('@anthropic-ai/sdk');
 const rateLimit = require('express-rate-limit');
 const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
 const puppeteer = require('puppeteer');
 const { checkGenetics } = require('./genetics');
 const { checkPedigree } = require('./pedigree');
@@ -16,7 +18,25 @@ const PORT = process.env.PORT || 3000;
 // MIDDLEWARE
 // ─────────────────────────────────────────────
 app.use(express.json());
-app.use(express.static(path.join(__dirname, 'public')));
+
+// PAGE VERSION: a fingerprint of index.html, stamped into the page as it's sent.
+// An open page compares its stamp with /api/version and reloads itself when they
+// differ, so nobody keeps using an old copy after a deploy.
+const pageSource = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
+const PAGE_VERSION = crypto.createHash('sha256').update(pageSource).digest('hex').slice(0, 12);
+const pageHtml = pageSource.replace('__PAGE_VERSION__', PAGE_VERSION);
+
+function sendPage(req, res) {
+  res.setHeader('Cache-Control', 'no-store'); // phones must not keep a copy
+  res.type('html').send(pageHtml);
+}
+
+app.get(['/', '/index.html'], sendPage);
+app.get('/api/version', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ version: PAGE_VERSION });
+});
+app.use(express.static(path.join(__dirname, 'public'), { index: false }));
 
 const analysisLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
@@ -879,9 +899,7 @@ Apply all parentage rules to set each bull's PARENTAGE line. Output ONLY the ===
   }
 });
 
-app.get('*', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
-});
+app.get('*', sendPage);
 
 // ─────────────────────────────────────────────
 // START
