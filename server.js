@@ -713,7 +713,6 @@ Apply all parentage rules to set each bull's PARENTAGE line. Output ONLY the ===
             ];
 
             parsed.bulls.forEach(bull => {
-              if (bull.parentageResult !== 'PASS') return;
               const be = bull.epds;
               const flags = [];
 
